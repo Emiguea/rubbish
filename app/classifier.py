@@ -10,6 +10,7 @@ class GarbageClassifier:
         self.model = None
         self._torch_available = False
         self._preprocessor = None
+        self._model_loaded = False
         
         self.class_names = [
             '可回收物',
@@ -34,50 +35,88 @@ class GarbageClassifier:
             self._models = models
             
             self._load_model()
-            print("PyTorch model loaded successfully")
         except ImportError as e:
             print(f"PyTorch not available: {e}")
             print("Using heuristic-based classification instead")
         except Exception as e:
-            print(f"Error loading PyTorch model: {e}")
+            print(f"Error initializing PyTorch: {e}")
             print("Using heuristic-based classification instead")
     
-    def _load_model(self):
-        model_path = os.path.join('models', 'garbage_model.pth')
-        torch = self._torch
-        models = self._models
+    def _create_model(self):
         nn = self._nn
+        models = self._models
         
-        if self.model_name == 'resnet50':
-            self.model = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
-            num_ftrs = self.model.fc.in_features
-            self.model.fc = nn.Linear(num_ftrs, self.num_classes)
-        elif self.model_name == 'resnet18':
-            self.model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
-            num_ftrs = self.model.fc.in_features
-            self.model.fc = nn.Linear(num_ftrs, self.num_classes)
-        else:
-            self.model = models.mobilenet_v2(weights=models.MobileNet_V2_Weights.IMAGENET1K_V1)
-            num_ftrs = self.model.classifier[1].in_features
-            self.model.classifier[1] = nn.Linear(num_ftrs, self.num_classes)
+        model = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
         
-        if os.path.exists(model_path):
+        num_ftrs = model.fc.in_features
+        model.fc = nn.Sequential(
+            nn.Linear(num_ftrs, 512),
+            nn.ReLU(),
+            nn.Dropout(0.5),
+            nn.Linear(512, self.num_classes)
+        )
+        
+        return model
+    
+    def _load_model(self):
+        basedir = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
+        
+        model_paths = [
+            os.path.join(basedir, 'models', 'garbage_model.pth'),
+            os.path.join(basedir, 'models', 'garbage_model_best.pth'),
+            os.path.join('models', 'garbage_model.pth'),
+            os.path.join('models', 'garbage_model_best.pth'),
+        ]
+        
+        model_path = None
+        for path in model_paths:
+            if os.path.exists(path):
+                model_path = path
+                break
+        
+        self.model = self._create_model()
+        
+        if model_path:
             try:
-                self.model.load_state_dict(torch.load(model_path, map_location=self.device, weights_only=True))
-                print(f"Loaded trained model from {model_path}")
+                print(f"Loading trained model from: {model_path}")
+                
+                checkpoint = self._torch.load(model_path, map_location=self.device, weights_only=False)
+                
+                if 'model_state_dict' in checkpoint:
+                    state_dict = checkpoint['model_state_dict']
+                    if 'class_names' in checkpoint:
+                        self.class_names = checkpoint['class_names']
+                        print(f"Loaded class names: {self.class_names}")
+                else:
+                    state_dict = checkpoint
+                
+                self.model.load_state_dict(state_dict, strict=True)
+                self._model_loaded = True
+                print(f"Model loaded successfully!")
+                
             except Exception as e:
                 print(f"Warning: Could not load model weights: {e}")
-                print("Using default initialization for demonstration")
+                print("Using default ImageNet weights for feature extraction")
         else:
-            print("No trained model found. Using default model for demonstration.")
-            print("Note: For accurate classification, please train the model with your dataset.")
+            print("=" * 60)
+            print("No trained model found!")
+            print("=" * 60)
+            print()
+            print("Current model will use ImageNet weights + heuristic fallback.")
+            print()
+            print("To train your own model:")
+            print("  1. Run 'python generate_sample_data.py' to create sample data")
+            print("  2. Or prepare your own dataset in data/train/")
+            print("  3. Run 'python train.py' to train the model")
+            print()
+            print("This will create models/garbage_model.pth")
+            print("=" * 60)
         
         self.model = self.model.to(self.device)
         self.model.eval()
     
     def _class_based_on_features(self, image):
         try:
-            from PIL import Image
             gray_img = image.convert('L')
             pixels = list(gray_img.getdata())
             avg_brightness = sum(pixels) / len(pixels)
@@ -139,7 +178,7 @@ class GarbageClassifier:
             predicted_idx = predicted.item()
             confidence = max_prob.item()
             
-            if confidence < 0.5:
+            if not self._model_loaded and confidence < 0.7:
                 predicted_idx = self._class_based_on_features(original_image)
                 confidence = 0.65 + (torch.rand(1).item() * 0.2)
         
@@ -162,6 +201,8 @@ class GarbageClassifier:
             class_idx, confidence = self._predict_heuristic(image_input)
             processing_time = time.time() - start_time
             all_probs = None
+        
+        class_idx = class_idx % len(self.class_names)
         
         result = {
             'class_index': class_idx,
@@ -209,5 +250,8 @@ class GarbageClassifier:
                 break
         
         return details
+    
+    def is_model_trained(self):
+        return self._model_loaded
 
 classifier = GarbageClassifier()
