@@ -1,53 +1,89 @@
 import os
+import platform
 from torchvision import transforms
 from torch.utils.data import DataLoader, Dataset
 from PIL import Image
 import torch
 
-from train_config import train_config
+from train_config import train_config, get_device as config_get_device, get_num_workers
 
 class GarbageDataset(Dataset):
     def __init__(self, data_dir, transform=None, class_mapping=None):
         self.data_dir = data_dir
         self.transform = transform
-        self.class_mapping = class_mapping or self._get_default_class_mapping()
-        self.reverse_mapping = {v: k for k, v in self.class_mapping.items()}
+        self.class_mapping = class_mapping or train_config.CLASS_TO_IDX
         
         self.image_paths = []
         self.labels = []
+        self.found_classes = set()
+        
         self._load_dataset()
     
-    def _get_default_class_mapping(self):
-        mapping = {}
-        for idx, class_name in enumerate(train_config.CLASS_NAMES):
-            mapping[class_name] = idx
-        return mapping
+    def _get_class_idx(self, folder_name):
+        folder_lower = folder_name.lower()
+        folder_stripped = folder_name.strip()
+        
+        if folder_name in self.class_mapping:
+            return self.class_mapping[folder_name]
+        if folder_stripped in self.class_mapping:
+            return self.class_mapping[folder_stripped]
+        if folder_lower in self.class_mapping:
+            return self.class_mapping[folder_lower]
+        
+        try:
+            idx = int(folder_name)
+            if idx in self.class_mapping:
+                return self.class_mapping[idx]
+        except ValueError:
+            pass
+        
+        return None
     
     def _load_dataset(self):
-        for class_name in train_config.CLASS_NAMES:
-            class_dir = os.path.join(self.data_dir, class_name)
+        if not os.path.exists(self.data_dir):
+            print(f"Warning: Directory not found: {self.data_dir}")
+            return
+        
+        items = os.listdir(self.data_dir)
+        folders = [item for item in items 
+                  if os.path.isdir(os.path.join(self.data_dir, item))]
+        
+        if not folders:
+            print(f"Warning: No subdirectories found in {self.data_dir}")
+            print(f"Expected structure: {self.data_dir}/[class_name]/images.jpg")
+            return
+        
+        for folder_name in folders:
+            class_idx = self._get_class_idx(folder_name)
             
-            if not os.path.exists(class_dir):
-                alt_names = train_config.CLASS_FOLDERS.get(class_name, [])
-                for alt_name in alt_names:
-                    alt_dir = os.path.join(self.data_dir, alt_name)
-                    if os.path.exists(alt_dir):
-                        class_dir = alt_dir
-                        break
-            
-            if os.path.exists(class_dir):
-                class_idx = self.class_mapping[class_name]
+            if class_idx is not None:
+                class_dir = os.path.join(self.data_dir, folder_name)
+                class_name = train_config.IDX_TO_CLASS.get(class_idx, folder_name)
+                self.found_classes.add(class_idx)
                 
+                img_count = 0
                 for img_file in os.listdir(class_dir):
                     if self._is_image_file(img_file):
                         self.image_paths.append(os.path.join(class_dir, img_file))
                         self.labels.append(class_idx)
+                        img_count += 1
+                
+                print(f"  Found class '{class_name}' (idx={class_idx}): {img_count} images in folder '{folder_name}'")
+            else:
+                print(f"  Warning: Unrecognized folder '{folder_name}' - skipping")
+                print(f"    Expected folder names: {list(train_config.CLASS_TO_IDX.keys())[:20]}...")
         
-        print(f"Loaded {len(self.image_paths)} images from {self.data_dir}")
-        for class_name in train_config.CLASS_NAMES:
-            class_idx = self.class_mapping[class_name]
-            count = self.labels.count(class_idx)
-            print(f"  - {class_name}: {count} images")
+        print(f"\nLoaded {len(self.image_paths)} images from {self.data_dir}")
+        
+        for idx in sorted(train_config.IDX_TO_CLASS.keys()):
+            class_name = train_config.IDX_TO_CLASS[idx]
+            count = self.labels.count(idx)
+            status = "✓" if idx in self.found_classes else "✗"
+            print(f"  {status} {class_name}: {count} images")
+        
+        missing_classes = set(train_config.IDX_TO_CLASS.keys()) - self.found_classes
+        if missing_classes:
+            print(f"\nWarning: Missing classes: {[train_config.IDX_TO_CLASS[idx] for idx in missing_classes]}")
     
     def _is_image_file(self, filename):
         valid_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp'}
@@ -107,7 +143,14 @@ def get_data_transforms():
 
 def get_data_loaders(batch_size=None, num_workers=None):
     batch_size = batch_size or train_config.MODEL_CONFIG['batch_size']
-    num_workers = num_workers or train_config.NUM_WORKERS
+    
+    if num_workers is None:
+        num_workers = get_num_workers() if platform.system() != 'Windows' else 0
+    
+    print(f"\nData Loader Configuration:")
+    print(f"  Batch size: {batch_size}")
+    print(f"  Num workers: {num_workers}")
+    print()
     
     transforms = get_data_transforms()
     
@@ -116,6 +159,9 @@ def get_data_loaders(batch_size=None, num_workers=None):
     
     for phase in ['train', 'val', 'test']:
         data_dir = getattr(train_config, f'{phase.upper()}_DIR')
+        
+        print(f"\nLoading {phase} dataset from: {data_dir}")
+        print("-" * 60)
         
         if os.path.exists(data_dir):
             image_datasets[phase] = GarbageDataset(
@@ -143,31 +189,39 @@ def get_class_names():
     return train_config.CLASS_NAMES
 
 def get_device():
-    if train_config.USE_GPU and torch.cuda.is_available():
-        device = torch.device('cuda')
-        print(f"Using GPU: {torch.cuda.get_device_name(0)}")
-    else:
-        device = torch.device('cpu')
-        print("Using CPU")
-    
-    return device
+    return torch.device(config_get_device())
 
 if __name__ == '__main__':
-    print("Testing data module...")
-    print()
+    print("=" * 60)
+    print("Testing Data Module")
+    print("=" * 60)
     
     from train_config import create_directories
     create_directories()
     
-    print("\nChecking data transforms...")
-    transforms = get_data_transforms()
-    print(f"Train transform: {transforms['train']}")
-    print(f"Val transform: {transforms['val']}")
+    print("\n" + "=" * 60)
+    print("Class Mapping Configuration")
+    print("=" * 60)
+    print("\nSupported folder names for each class:")
+    for idx, class_name in train_config.IDX_TO_CLASS.items():
+        aliases = [k for k, v in train_config.CLASS_TO_IDX.items() if v == idx and k != idx and k != class_name]
+        print(f"\n  {idx}: {class_name}")
+        if aliases:
+            print(f"     Aliases: {aliases[:10]}...")
     
-    print("\nChecking device...")
+    print("\n" + "=" * 60)
+    print("Device Configuration")
+    print("=" * 60)
     device = get_device()
     print(f"Device: {device}")
     
-    print("\nClass names:")
-    for i, name in enumerate(get_class_names()):
-        print(f"  {i}: {name}")
+    print("\n" + "=" * 60)
+    print("Worker Configuration")
+    print("=" * 60)
+    print(f"Platform: {platform.system()}")
+    if platform.system() == 'Windows':
+        print(f"NUM_WORKERS: 0 (Windows requires num_workers=0 for DataLoader)")
+    else:
+        print(f"NUM_WORKERS: {train_config.NUM_WORKERS}")
+    
+    print("\n" + "=" * 60)

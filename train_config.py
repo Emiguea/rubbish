@@ -1,4 +1,5 @@
 import os
+import platform
 
 class TrainingConfig:
     BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -19,11 +20,53 @@ class TrainingConfig:
         '其他垃圾'
     ]
     
-    CLASS_FOLDERS = {
-        '可回收物': ['recyclable', '可回收物', '0'],
-        '有害垃圾': ['hazardous', '有害垃圾', '1'],
-        '厨余垃圾': ['kitchen', '厨余垃圾', '2', 'food'],
-        '其他垃圾': ['other', '其他垃圾', '3', 'residual']
+    CLASS_TO_IDX = {
+        '可回收物': 0,
+        'recyclable': 0,
+        'Recyclable': 0,
+        'RECYCLABLE': 0,
+        '0': 0,
+        0: 0,
+        
+        '有害垃圾': 1,
+        'hazardous': 1,
+        'Hazardous': 1,
+        'HAZARDOUS': 1,
+        '1': 1,
+        1: 1,
+        
+        '厨余垃圾': 2,
+        'kitchen': 2,
+        'Kitchen': 2,
+        'KITCHEN': 2,
+        'food': 2,
+        'Food': 2,
+        'FOOD': 2,
+        'organic': 2,
+        'Organic': 2,
+        'ORGANIC': 2,
+        '2': 2,
+        2: 2,
+        
+        '其他垃圾': 3,
+        'other': 3,
+        'Other': 3,
+        'OTHER': 3,
+        'residual': 3,
+        'Residual': 3,
+        'RESIDUAL': 3,
+        'trash': 3,
+        'Trash': 3,
+        'TRASH': 3,
+        '3': 3,
+        3: 3,
+    }
+    
+    IDX_TO_CLASS = {
+        0: '可回收物',
+        1: '有害垃圾',
+        2: '厨余垃圾',
+        3: '其他垃圾'
     }
     
     MODEL_CONFIG = {
@@ -56,9 +99,30 @@ class TrainingConfig:
         }
     }
     
-    DEVICE = 'cuda'
     USE_GPU = True
-    NUM_WORKERS = 4
+    
+    @property
+    def DEVICE(self):
+        if self.USE_GPU:
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    return 'cuda'
+                elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+                    return 'mps'
+            except ImportError:
+                pass
+        return 'cpu'
+    
+    @property
+    def NUM_WORKERS(self):
+        if platform.system() == 'Windows':
+            return 0
+        try:
+            import multiprocessing
+            return min(4, multiprocessing.cpu_count())
+        except:
+            return 0
     
     EARLY_STOPPING = {
         'patience': 10,
@@ -69,6 +133,34 @@ class TrainingConfig:
         'save_best_only': True,
         'monitor': 'val_acc'
     }
+
+def get_device():
+    try:
+        import torch
+        if TrainingConfig.USE_GPU:
+            if torch.cuda.is_available():
+                print(f"Using GPU: {torch.cuda.get_device_name(0)}")
+                return 'cuda'
+            elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+                print("Using MPS (Apple Silicon)")
+                return 'mps'
+        print("Using CPU")
+        return 'cpu'
+    except ImportError:
+        print("PyTorch not available, using CPU mode")
+        return 'cpu'
+
+def get_num_workers():
+    if platform.system() == 'Windows':
+        print("Windows detected: setting NUM_WORKERS = 0 (avoids multiprocessing issues)")
+        return 0
+    try:
+        import multiprocessing
+        workers = min(4, multiprocessing.cpu_count())
+        print(f"Setting NUM_WORKERS = {workers}")
+        return workers
+    except:
+        return 0
 
 def create_directories():
     dirs = [
@@ -93,6 +185,14 @@ train_config = TrainingConfig()
 
 if __name__ == '__main__':
     create_directories()
-    print("\nDirectories created successfully!")
+    print("\n" + "=" * 60)
+    print("Configuration Summary")
+    print("=" * 60)
     print(f"\nData directory: {TrainingConfig.DATA_DIR}")
     print(f"Model directory: {TrainingConfig.MODEL_DIR}")
+    print(f"Device: {train_config.DEVICE}")
+    print(f"Num workers: {train_config.NUM_WORKERS}")
+    print(f"\nClass mapping:")
+    for idx, name in TrainingConfig.IDX_TO_CLASS.items():
+        print(f"  {idx}: {name}")
+    print("\n" + "=" * 60)
