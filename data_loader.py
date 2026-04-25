@@ -8,12 +8,18 @@ import torch
 import torch.nn.functional as F
 
 from train_config import train_config, get_device as config_get_device, get_num_workers
+from class_utils import ClassNameMapper, normalize_class_name, suggest_close_class
 
 class GarbageDataset(Dataset):
     def __init__(self, data_dir, transform=None, class_mapping=None):
         self.data_dir = data_dir
         self.transform = transform
         self.class_mapping = class_mapping or train_config.CLASS_TO_IDX
+        
+        self.class_name_mapper = ClassNameMapper(
+            self.class_mapping,
+            train_config.IDX_TO_CLASS
+        )
         
         self.image_paths = []
         self.labels = []
@@ -22,24 +28,16 @@ class GarbageDataset(Dataset):
         self._load_dataset()
     
     def _get_class_idx(self, folder_name):
-        folder_lower = folder_name.lower()
-        folder_stripped = folder_name.strip()
+        class_idx, normalized_name = self.class_name_mapper.get_idx(folder_name)
         
-        if folder_name in self.class_mapping:
-            return self.class_mapping[folder_name]
-        if folder_stripped in self.class_mapping:
-            return self.class_mapping[folder_stripped]
-        if folder_lower in self.class_mapping:
-            return self.class_mapping[folder_lower]
+        if class_idx is None:
+            suggestions = self.class_name_mapper.suggest(folder_name, n=3, cutoff=0.5)
+            if suggestions:
+                print(f"    提示: 文件夹 '{folder_name}' 未识别，您是指: {self.class_name_mapper.format_suggestions(suggestions)} 吗?")
+            else:
+                print(f"    提示: 文件夹 '{folder_name}' 未识别，有效的类别名称包括: {list(train_config.IDX_TO_CLASS.values())}")
         
-        try:
-            idx = int(folder_name)
-            if idx in self.class_mapping:
-                return self.class_mapping[idx]
-        except ValueError:
-            pass
-        
-        return None
+        return class_idx
     
     def _load_dataset(self):
         if not os.path.exists(self.data_dir):
@@ -212,6 +210,11 @@ class MultiViewRGBDDataset(Dataset):
         self.class_mapping = class_mapping or train_config.CLASS_TO_IDX
         self.use_depth = use_depth and train_config.DEPTH_CONFIG['enabled']
         
+        self.class_name_mapper = ClassNameMapper(
+            self.class_mapping,
+            train_config.IDX_TO_CLASS
+        )
+        
         self.views = train_config.MULTI_VIEW_CONFIG['views']
         self.required_views = train_config.MULTI_VIEW_CONFIG['required_views']
         
@@ -224,24 +227,16 @@ class MultiViewRGBDDataset(Dataset):
         self._load_dataset()
     
     def _get_class_idx(self, folder_name):
-        folder_lower = folder_name.lower()
-        folder_stripped = folder_name.strip()
+        class_idx, normalized_name = self.class_name_mapper.get_idx(folder_name)
         
-        if folder_name in self.class_mapping:
-            return self.class_mapping[folder_name]
-        if folder_stripped in self.class_mapping:
-            return self.class_mapping[folder_stripped]
-        if folder_lower in self.class_mapping:
-            return self.class_mapping[folder_lower]
+        if class_idx is None:
+            suggestions = self.class_name_mapper.suggest(folder_name, n=3, cutoff=0.5)
+            if suggestions:
+                print(f"    提示: 文件夹 '{folder_name}' 未识别，您是指: {self.class_name_mapper.format_suggestions(suggestions)} 吗?")
+            else:
+                print(f"    提示: 文件夹 '{folder_name}' 未识别，有效的类别名称包括: {list(train_config.IDX_TO_CLASS.values())}")
         
-        try:
-            idx = int(folder_name)
-            if idx in self.class_mapping:
-                return self.class_mapping[idx]
-        except ValueError:
-            pass
-        
-        return None
+        return class_idx
     
     def _load_dataset(self):
         if not os.path.exists(self.data_dir):
