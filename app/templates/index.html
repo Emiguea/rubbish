@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能垃圾分类识别平台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>🗑️ 智能垃圾分类识别平台</h1>
+            <p class="subtitle">基于深度学习的垃圾自动分类系统</p>
+        </header>
+
+        <nav class="nav-tabs">
+            <button class="nav-btn active" data-tab="upload">图片上传</button>
+            <button class="nav-btn" data-tab="camera">摄像头</button>
+            <button class="nav-btn" data-tab="history">识别记录</button>
+            <button class="nav-btn" data-tab="guide">分类指南</button>
+        </nav>
+
+        <main class="main-content">
+            <section id="upload-tab" class="tab-content active">
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-icon">📁</div>
+                    <p>拖拽图片到此处或点击上传</p>
+                    <p class="upload-hint">支持 JPG、PNG、GIF、BMP 格式</p>
+                    <input type="file" id="fileInput" accept="image/*" hidden>
+                    <button class="btn-primary" id="selectFileBtn">选择图片</button>
+                </div>
+
+                <div class="preview-area" id="previewArea" style="display: none;">
+                    <div class="image-preview">
+                        <img id="previewImage" src="" alt="预览图片">
+                    </div>
+                    <div class="action-buttons">
+                        <button class="btn-primary" id="classifyBtn">开始识别</button>
+                        <button class="btn-secondary" id="resetUploadBtn">重新选择</button>
+                    </div>
+                </div>
+
+                <div class="result-area" id="resultArea" style="display: none;">
+                    <h3>识别结果</h3>
+                    <div class="result-card" id="resultCard">
+                    </div>
+                    <button class="btn-secondary" id="newUploadBtn">新的识别</button>
+                </div>
+            </section>
+
+            <section id="camera-tab" class="tab-content">
+                <div class="camera-container">
+                    <div class="video-wrapper">
+                        <video id="cameraVideo" autoplay playsinline></video>
+                        <canvas id="cameraCanvas" style="display: none;"></canvas>
+                        <div class="camera-overlay" id="cameraOverlay">
+                            <p>📷 摄像头未开启</p>
+                        </div>
+                    </div>
+                    <div class="camera-controls">
+                        <button class="btn-primary" id="startCameraBtn">开启摄像头</button>
+                        <button class="btn-primary" id="captureBtn" style="display: none;">拍照识别</button>
+                        <button class="btn-secondary" id="stopCameraBtn" style="display: none;">关闭摄像头</button>
+                    </div>
+                </div>
+
+                <div class="camera-result" id="cameraResult" style="display: none;">
+                    <h3>识别结果</h3>
+                    <div class="result-card" id="cameraResultCard">
+                    </div>
+                </div>
+            </section>
+
+            <section id="history-tab" class="tab-content">
+                <div class="history-header">
+                    <h3>识别历史</h3>
+                    <div class="stats-summary" id="statsSummary">
+                    </div>
+                </div>
+                <div class="history-list" id="historyList">
+                    <p class="loading">加载中...</p>
+                </div>
+                <div class="pagination" id="pagination" style="display: none;">
+                </div>
+            </section>
+
+            <section id="guide-tab" class="tab-content">
+                <div class="guide-container">
+                    <h3>垃圾分类指南</h3>
+                    <div class="class-cards" id="classCards">
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <div class="loading-modal" id="loadingModal" style="display: none;">
+            <div class="loading-content">
+                <div class="spinner"></div>
+                <p>正在分析图片，请稍候...</p>
+            </div>
+        </div>
+
+        <div class="toast" id="toast"></div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
