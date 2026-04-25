@@ -11,6 +11,7 @@ class GarbageClassifier:
         self._torch_available = False
         self._preprocessor = None
         self._model_loaded = False
+        self._is_multi_view_model = False
         
         self.class_names = [
             '可回收物',
@@ -42,9 +43,25 @@ class GarbageClassifier:
             print(f"Error initializing PyTorch: {e}")
             print("Using heuristic-based classification instead")
     
-    def _create_model(self):
+    def _create_model(self, is_multi_view=False):
         nn = self._nn
         models = self._models
+        
+        if is_multi_view:
+            try:
+                from multi_view_model import create_multi_view_model
+                model = create_multi_view_model(
+                    num_classes=self.num_classes,
+                    use_depth=True,
+                    backbone_name=self.model_name,
+                    pretrained=False,
+                    freeze_backbone=False
+                )
+                self._is_multi_view_model = True
+                return model
+            except ImportError as e:
+                print(f"Warning: Could not import multi_view_model: {e}")
+                print("Falling back to single view model")
         
         model = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
         
@@ -56,7 +73,23 @@ class GarbageClassifier:
             nn.Linear(512, self.num_classes)
         )
         
+        self._is_multi_view_model = False
         return model
+    
+    def _detect_model_type(self, checkpoint):
+        state_dict = None
+        if 'model_state_dict' in checkpoint:
+            state_dict = checkpoint['model_state_dict']
+        else:
+            state_dict = checkpoint
+        
+        multi_view_keys = ['view_encoders', 'attention_fusion', 'depth_aware_module']
+        for key in multi_view_keys:
+            for state_key in state_dict.keys():
+                if key in state_key:
+                    return True
+        
+        return False
     
     def _load_model(self):
         basedir = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
@@ -74,13 +107,15 @@ class GarbageClassifier:
                 model_path = path
                 break
         
-        self.model = self._create_model()
-        
         if model_path:
             try:
                 print(f"Loading trained model from: {model_path}")
                 
                 checkpoint = self._torch.load(model_path, map_location=self.device, weights_only=False)
+                
+                is_multi_view = self._detect_model_type(checkpoint)
+                
+                self.model = self._create_model(is_multi_view=is_multi_view)
                 
                 if 'model_state_dict' in checkpoint:
                     state_dict = checkpoint['model_state_dict']
@@ -92,11 +127,16 @@ class GarbageClassifier:
                 
                 self.model.load_state_dict(state_dict, strict=True)
                 self._model_loaded = True
-                print(f"Model loaded successfully!")
+                
+                if self._is_multi_view_model:
+                    print(f"Multi-View RGB-D model loaded successfully!")
+                else:
+                    print(f"Single View model loaded successfully!")
                 
             except Exception as e:
                 print(f"Warning: Could not load model weights: {e}")
                 print("Using default ImageNet weights for feature extraction")
+                self.model = self._create_model(is_multi_view=False)
         else:
             print("=" * 60)
             print("No trained model found!")
@@ -111,6 +151,8 @@ class GarbageClassifier:
             print()
             print("This will create models/garbage_model.pth")
             print("=" * 60)
+            
+            self.model = self._create_model(is_multi_view=False)
         
         self.model = self.model.to(self.device)
         self.model.eval()
@@ -163,10 +205,13 @@ class GarbageClassifier:
             import random
             return random.randint(0, 3), 0.6
     
-    def _predict_torch(self, image_input, return_raw=False):
+    def _predict_torch(self, image_input, return_raw=False, depth_info=None):
         torch = self._torch
         
         start_time = time.time()
+        
+        if self._is_multi_view_model:
+            return self._predict_multi_view_torch(image_input, return_raw, depth_info)
         
         tensor, original_image = self._preprocessor.preprocess(image_input, use_eval_transform=True)
         tensor = tensor.to(self.device)
@@ -186,12 +231,85 @@ class GarbageClassifier:
         
         return predicted_idx, confidence, processing_time, probabilities[0].tolist() if return_raw else None
     
-    def predict(self, image_input, return_raw=False):
+    def _predict_multi_view_torch(self, image_inputs, return_raw=False, depth_info=None):
+        torch = self._torch
+        
         start_time = time.time()
+        
+        views = ['top_view', 'side_view', 'angle_45_view']
+        
+        if isinstance(image_inputs, dict):
+            view_tensors = {}
+            original_images = {}
+            
+            for view in views:
+                if view in image_inputs:
+                    tensor, original_image = self._preprocessor.preprocess(
+                        image_inputs[view], use_eval_transform=True
+                    )
+                    view_tensors[view] = tensor.to(self.device)
+                    original_images[view] = original_image
+        else:
+            tensor, original_image = self._preprocessor.preprocess(
+                image_inputs, use_eval_transform=True
+            )
+            tensor = tensor.to(self.device)
+            view_tensors = {view: tensor for view in views}
+            original_images = {view: original_image for view in views}
+        
+        with torch.no_grad():
+            outputs = self.model(view_tensors, depth_info)
+            
+            logits = outputs['logits']
+            probabilities = torch.softmax(logits, dim=1)
+            max_prob, predicted = torch.max(probabilities, 1)
+            predicted_idx = predicted.item()
+            confidence = max_prob.item()
+            
+            attention_weights = outputs.get('attention_weights', None)
+            hollow_prob = outputs.get('hollow_prob', None)
+            volume_pred = outputs.get('volume_pred', None)
+            
+            if not self._model_loaded and confidence < 0.7:
+                first_view = list(original_images.keys())[0]
+                predicted_idx = self._class_based_on_features(original_images[first_view])
+                confidence = 0.65 + (torch.rand(1).item() * 0.2)
+        
+        processing_time = time.time() - start_time
+        
+        extra_info = {}
+        if attention_weights is not None:
+            extra_info['attention_weights'] = attention_weights[0].tolist() if hasattr(attention_weights, 'tolist') else attention_weights
+        if hollow_prob is not None:
+            extra_info['hollow_probability'] = hollow_prob.item() if hasattr(hollow_prob, 'item') else hollow_prob
+        if volume_pred is not None:
+            extra_info['estimated_volume'] = volume_pred.item() if hasattr(volume_pred, 'item') else volume_pred
+        
+        result = (
+            predicted_idx, 
+            confidence, 
+            processing_time, 
+            probabilities[0].tolist() if return_raw else None
+        )
+        
+        if extra_info:
+            result = result + (extra_info,)
+        
+        return result
+    
+    def predict(self, image_input, return_raw=False, depth_info=None):
+        start_time = time.time()
+        
+        extra_info = None
         
         if self._torch_available and self.model is not None:
             try:
-                class_idx, confidence, processing_time, all_probs = self._predict_torch(image_input, return_raw)
+                result_tuple = self._predict_torch(image_input, return_raw, depth_info)
+                
+                if len(result_tuple) == 5:
+                    class_idx, confidence, processing_time, all_probs, extra_info = result_tuple
+                else:
+                    class_idx, confidence, processing_time, all_probs = result_tuple
             except Exception as e:
                 print(f"PyTorch prediction failed, falling back to heuristic: {e}")
                 class_idx, confidence = self._predict_heuristic(image_input)
@@ -212,6 +330,14 @@ class GarbageClassifier:
             'all_probabilities': all_probs
         }
         
+        if extra_info is not None:
+            result['extra_info'] = extra_info
+            
+            if 'hollow_probability' in extra_info:
+                result['is_hollow'] = extra_info['hollow_probability'] > 0.5
+            if 'estimated_volume' in extra_info:
+                result['estimated_volume_cm3'] = extra_info['estimated_volume']
+        
         class_info = config.GARBAGE_CLASSES.get(class_idx, {})
         result['class_info'] = class_info
         
@@ -219,6 +345,9 @@ class GarbageClassifier:
         result['guide'] = guide
         
         return result
+    
+    def predict_multi_view(self, view_images, return_raw=False, depth_info=None):
+        return self.predict(view_images, return_raw, depth_info)
     
     def predict_batch(self, image_list):
         results = []

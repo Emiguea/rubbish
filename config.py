@@ -22,6 +22,35 @@ class Config:
         'std': [0.229, 0.224, 0.225]
     }
     
+    MULTI_VIEW_CONFIG = {
+        'enabled': True,
+        'views': ['top_view', 'side_view', 'angle_45_view'],
+        'view_names': {
+            'top_view': '顶部俯视（垃圾桶视角）',
+            'side_view': '侧面平视（投放口视角）',
+            'angle_45_view': '45度斜拍（手持手机视角）'
+        },
+        'fusion_method': 'attention',
+        'required_views': 3,
+    }
+    
+    DEPTH_CONFIG = {
+        'enabled': True,
+        'use_rgbd': True,
+        'depth_channels': 1,
+        'depth_normalize': {'mean': [0.5], 'std': [0.5]},
+        'hollow_detection': {
+            'enabled': True,
+            'depth_threshold': 0.3,
+            'volume_ratio_threshold': 0.6
+        },
+        'volume_estimation': {
+            'enabled': True,
+            'unit': 'cubic_cm',
+            'calibration_factor': 1.0
+        }
+    }
+    
     GARBAGE_CLASSES = {
         0: {'name': '可回收物', 'color': '#4CAF50', 'icon': '♻️'},
         1: {'name': '有害垃圾', 'color': '#F44336', 'icon': '☠️'},
